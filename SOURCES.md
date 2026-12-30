@@ -20,7 +20,7 @@ Third-party code, copied at these commits. It runs with your user rights, so rea
 Every changed file says so in its first line (`CHANGED for Kanchy`), except the JSON files, which cannot hold a comment.
 
 - **`layouts/aura.json`**: Factory's layout with the Power Tools panels, the usage meter, the Sessions/Inbox switch and the music strip added. Pane headers always show, because one that appears on hover covers a pane's own toolbar.
-- **`factory-sidebar`**: "Agents" opens the `aura-dock` agents window, and clicking "Workstreams" folds the list.
+- **`factory-sidebar`**: "Agents" opens the `aura-dock` agents window, and clicking "Workstreams" folds the list. The footer circle takes a photo (`avatar.js`, `avatar.ps1`).
 - **`file-editor`**: a PDF opens in its own `preview` tab.
 - **`preview`**: renamed from `cria-file-preview`, because the pane header shows the folder's name.
 - **`t3-inbox`**: runs `sh` through Git's copy, since Windows has none (`sh.js` is a copy of the one in Power Tools' `go-to-file`, Apache-2.0); does not dock a second sidebar ([note](mods/t3-inbox/CHANGES.md)).

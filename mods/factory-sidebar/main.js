@@ -1,4 +1,4 @@
-// CHANGED for Kanchy: "Agents" opens the aura-dock agents window, and the Workstreams heading folds its list.
+// CHANGED for Kanchy: "Agents" opens the aura-dock agents window, the Workstreams heading folds its list, and the footer circle takes a photo.
 // The factory sidebar: the window's top row, its fixed actions, workstreams
 // (spaces) and sessions (tabs) grouped by recency, and the person's footer.
 // The layout places three copies of this mod: part "head", "nav" and "foot";
@@ -7,9 +7,10 @@
 // Clicks: a workstream selects its space, a session selects its tab and shows
 // the work area. The flower goes back to the home screen.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, panes, machines, run, openOverlay, theme, layout, window, home, props, shared, setShared, nextCommand, updates, settings } from "herdr";
+import { spaces, agents, panes, machines, run, openOverlay, theme, layout, window, home, props, shared, setShared, nextCommand, updates, settings, exec, appHome, pickFiles, notify } from "herdr";
+import { PHOTO, choosePhoto, removePhoto } from "./avatar.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
 const RAIL_ICON_SIZE = 18;
@@ -528,6 +529,31 @@ export default class FactorySidebar extends View {
     return v_flex().children(rows);
   }
 
+  // One file picker at a time.
+  choosePhoto(cx) {
+    if (this.picking) return;
+    this.picking = true;
+    cx.spawn(async () => {
+      try {
+        await choosePhoto({ pickFiles, exec, appHome, setShared, notify });
+      } finally {
+        this.picking = false;
+      }
+    });
+  }
+
+  // The person's photo once they have chosen one, their initial until then.
+  avatar(t, name) {
+    const photo = shared(PHOTO);
+    return div().id("factory-avatar").size(22).flex_none().rounded_full().bg(t.ansi6).flex().items_center().justify_center()
+      .cursor_pointer()
+      .tooltip(photo ? "Change photo (right-click to remove)" : "Add your photo")
+      .on_click((_e, cx) => this.choosePhoto(cx))
+      .on_mouse_down("right", () => removePhoto({ setShared }))
+      .when(Boolean(photo), (el) => el.child(image(photo).size(22).rounded_full()))
+      .when(!photo, (el) => el.text_size(11).font_semibold().text_color("#08120f").child([...name][0]?.toUpperCase() ?? "?"));
+  }
+
   foot(t, compact) {
     const name = home().split(/[\\/]/).filter(Boolean).pop() ?? "you";
     const needing = agents().filter((a) => a.status === "blocked" || a.status === "done").length;
@@ -565,8 +591,7 @@ export default class FactorySidebar extends View {
         .child(gear);
     }
     return h_flex().size_full().items_center().gap(9).px(10)
-      .child(div().size(22).flex_none().rounded_full().bg(t.ansi6).flex().items_center().justify_center()
-        .text_size(11).font_semibold().text_color("#08120f").child([...name][0]?.toUpperCase() ?? "?"))
+      .child(this.avatar(t, name))
       .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.muted).child(name))
       .when(needing > 0, (el) => el.child(div().size(6).flex_none().rounded_full().bg(t.accent)))
       .child(gear);

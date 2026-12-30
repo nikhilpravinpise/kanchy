@@ -79,6 +79,10 @@ One click swaps the session list for cards, with the agents that want something 
 
 </details>
 
+### Put your face on it
+
+Click the circle beside your name, at the bottom of the sidebar, and pick a picture. Right-click it to get your initial back.
+
 Everything in these pictures is made up: the projects, the numbers, the sessions and the song.
 
 ## Keys
@@ -122,6 +126,7 @@ Mods run with your rights, so here is what these do:
 
 - **Agents window:** runs `claude agents` every 3 seconds while it is open and reads the subagent logs in `~/.claude/projects`. "Open in a tab" runs `claude attach`, and `claude stop` first if the job's process is already gone.
 - **Music strip:** starts a hidden PowerShell script with `-ExecutionPolicy Bypass` that reads Spotify through Windows' own media controls. No login and no network. It stops when the strip is not showing.
+- **Your photo:** when you pick one, a PowerShell script (also with `-ExecutionPolicy Bypass`) saves a small square copy in `~/.config/herdr-app/data/factory-sidebar`. Your original is left alone, and nothing is uploaded.
 - **Usage:** Node reads the local logs of Claude Code, Codex and other agents to add up tokens and cost.
 - **Git panel:** runs `git`, runs `gh` for pull requests if you have it, and can ask an agent to write a commit message when you click for one.
 - **Quick actions:** run the commands you save there.
