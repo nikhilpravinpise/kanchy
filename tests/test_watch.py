@@ -149,48 +149,126 @@ class WhenAStepFails(unittest.TestCase):
         self.assertEqual(seen, [os.path.expanduser("~")])
 
 
+class Restart:
+    """A restart played out on a fake clock: what Herdr has brought back by each second.
+
+    `inside(now)` maps live terminals to what runs in them, `screen(terminal, now)` is what each
+    one shows and `live(now)` the chats running again. Every program restore() would call is
+    recorded with the second it was called at.
+    """
+
+    def __init__(self, test, views=None, sessions=None, inside=None, screen=None, live=None,
+                 command_lines=(), stop_code=0):
+        folder = tempfile.TemporaryDirectory()
+        test.addCleanup(folder.cleanup)
+        os.environ["RESUME_STATE_FILE"] = os.path.join(folder.name, "state.json")
+        test.addCleanup(os.environ.pop, "RESUME_STATE_FILE")
+        self.home, self.now = folder.name, 0.0
+        views = {t: {**v, "cwd": self.home} for t, v in (views or {}).items()}
+        sessions = {f"claude:{e['session']}": {**e, "cwd": self.home} for e in sessions or []}
+        state.update(lambda data: data.update(heartbeat=NOW, views=views, sessions=sessions))
+        self.inside = inside or (lambda now: dict.fromkeys(views, "bare"))
+        self.screen = screen or (lambda terminal, now: "PS C:\\Work>")
+        self.live = live or (lambda now: set())
+        self.command_lines, self.stop_code = list(command_lines), stop_code
+        self.calls, self.typed, self.tabs, self.window = [], [], [], []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def monotonic(self):
+        return self.now
+
+    def run_command(self, command, timeout=60):
+        self.calls.append(command)
+        code, out = 0, ""
+        if command[:2] == ["claude", "stop"]:
+            code = self.stop_code
+        elif command[:2] == ["hc", "read"]:
+            out = self.screen(command[-1], self.now)
+        elif command[:2] == ["hc", "send"]:
+            self.typed.append((self.now, command[2], command[3]))
+        elif command[1:3] == ["do", "tab.new"]:
+            self.tabs.append((self.now, json.loads(command[3])["argv"]))
+        return subprocess.CompletedProcess(command, code, out, "")
+
+    def open_window(self):
+        self.window.append(self.now)
+        return True
+
+    def restore(self):
+        with mock.patch.multiple(
+                watch, _run=self.run_command, time=self, claude_files=lambda: [],
+                agent_command_lines=lambda: self.command_lines,
+                live_sessions=lambda *a, **k: self.live(self.now), _wait_for_window=self.open_window,
+                terminals=lambda files: {t: (kind, "", self.home) for t, kind in self.inside(self.now).items()},
+                log=lambda text: None):
+            watch.restore()
+        return self
+
+
 class TheWholeRestore(unittest.TestCase):
     def run_restore(self, stop_code):
-        """restore() against a saved state, with every program it would call recorded instead of run."""
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        os.environ["RESUME_STATE_FILE"] = os.path.join(folder.name, "state.json")
-        self.addCleanup(os.environ.pop, "RESUME_STATE_FILE")
-        home = folder.name
-
-        def saved(data):
-            data["heartbeat"] = NOW
-            data["sessions"] = {"claude:a": job("j1", cwd=home), "claude:s1": entry(cwd=home)}
-            data["views"] = {"t1": {**view(job_id="j1"), "cwd": home}, "t2": {**view("agents"), "cwd": home}}
-
-        state.update(saved)
-        calls = []
-
-        def run(command, timeout=60):
-            calls.append(command)
-            code = stop_code if command[:2] == ["claude", "stop"] else 0
-            return subprocess.CompletedProcess(command, code, "", "")
-
-        inside = {"t1": ("bare", "", home), "t2": ("bare", "", home)}
-        with mock.patch.multiple(watch, _run=run, claude_files=lambda: [], agent_command_lines=lambda: [],
-                                 live_sessions=lambda *a, **k: set(), _wait_for_window=lambda: True,
-                                 terminals=lambda files: inside, log=lambda text: None), \
-                mock.patch.object(watch.time, "sleep", lambda seconds: None):
-            watch.restore()
-        typed = [(c[2], c[3]) for c in calls if c[:2] == ["hc", "send"]]
-        opened = [json.loads(c[3])["argv"] for c in calls if c[1:3] == ["do", "tab.new"]]
-        return calls, typed, opened
+        return Restart(self, views={"t1": view(), "t2": view("agents")}, sessions=[job("j1"), entry()],
+                       stop_code=stop_code).restore()
 
     def test_stops_first_then_attaches_and_reopens_the_chat(self):
-        calls, typed, opened = self.run_restore(stop_code=0)
-        self.assertEqual(calls[0], ["claude", "stop", "j1"])
-        self.assertEqual(typed, [("t1", "claude attach j1"), ("t2", "claude agents")])
-        self.assertEqual(opened, [["claude", "--resume", "s1"]])
+        ran = self.run_restore(stop_code=0)
+        self.assertEqual(ran.calls[0], ["claude", "stop", "j1"])
+        self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude attach j1"), ("t2", "claude agents")])
+        self.assertEqual([argv for _, argv in ran.tabs], [["claude", "--resume", "s1"]])
 
     def test_a_failed_stop_never_attaches_and_the_rest_still_comes_back(self):
-        _, typed, opened = self.run_restore(stop_code=1)
-        self.assertEqual(typed, [("t1", "claude agents"), ("t2", "claude agents")])
-        self.assertEqual(opened, [["claude", "--resume", "s1"]])
+        ran = self.run_restore(stop_code=1)
+        self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude agents"), ("t2", "claude agents")])
+        self.assertEqual([argv for _, argv in ran.tabs], [["claude", "--resume", "s1"]])
+
+
+class WhileHerdrComesBack(unittest.TestCase):
+    """The window is open and empty until the views are back, so none of this may wait on a timer."""
+
+    def test_a_view_is_reopened_as_soon_as_its_shell_is_waiting(self):
+        ran = Restart(self, views={"t1": view()}).restore()
+        self.assertEqual(ran.typed, [(1.0, "t1", "claude attach j1")])
+        self.assertLess(ran.now, 5)
+
+    def test_a_shell_that_is_still_starting_is_not_typed_into(self):
+        ran = Restart(self, views={"t1": view()},
+                      screen=lambda terminal, now: "" if now < 10 else "PS C:\\Work>").restore()
+        self.assertEqual([at for at, *_ in ran.typed], [11.0])
+
+    def test_a_terminal_is_typed_into_once_even_while_it_still_looks_empty(self):
+        ran = Restart(self, views={"t1": view()}, sessions=[entry()]).restore()  # s1 keeps it waiting
+        self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude attach j1")])
+
+    def test_a_terminal_herdr_has_not_brought_back_yet_is_waited_for(self):
+        ran = Restart(self, views={"t1": view()}, inside=lambda now: {} if now < 5 else {"t1": "bare"}).restore()
+        self.assertEqual(ran.typed, [(6.0, "t1", "claude attach j1")])
+        self.assertEqual(ran.tabs, [])
+
+    def test_a_terminal_that_never_comes_back_gets_a_tab_with_the_window_open_again(self):
+        ran = Restart(self, views={"t1": view()}, inside=lambda now: {}).restore()
+        self.assertEqual(ran.tabs, [(watch.SETTLE_SECONDS, ["claude", "attach", "j1"])])
+        self.assertEqual(ran.window, [0.0, watch.SETTLE_SECONDS])
+
+    def test_a_chat_herdr_brings_back_late_is_not_opened_twice(self):
+        ran = Restart(self, sessions=[entry()], live=lambda now: {"s1"} if now >= 30 else set()).restore()
+        self.assertEqual(ran.tabs, [])
+        self.assertEqual(ran.now, 30)
+
+    def test_a_chat_herdr_does_not_bring_back_is_opened_after_the_full_wait(self):
+        ran = Restart(self, views={"t1": view()}, sessions=[entry()]).restore()
+        self.assertEqual(ran.typed[0][0], 1.0)
+        self.assertEqual(ran.tabs, [(watch.SETTLE_SECONDS, ["claude", "--resume", "s1"])])
+
+    def test_a_view_something_already_shows_is_not_typed_again(self):
+        ran = Restart(self, views={"t1": view()}, command_lines=[["claude", "attach", "j1"]]).restore()
+        self.assertEqual((ran.typed, ran.tabs), ([], []))
+
+    def test_an_agents_view_typed_early_is_not_opened_a_second_time(self):
+        ran = Restart(self, views={"t1": view()}, sessions=[job("j1"), job("j9")], stop_code=1).restore()
+        self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude agents")])
+        self.assertEqual(ran.tabs, [])
 
 
 class AlreadyRunning(unittest.TestCase):
@@ -218,10 +296,6 @@ class Pruning(unittest.TestCase):
         self.assertEqual(data["sessions"], {})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Saving(unittest.TestCase):
     def test_the_file_is_on_disk_before_it_replaces_the_old_one(self):
         folder = tempfile.TemporaryDirectory()
@@ -245,3 +319,7 @@ class Logging(unittest.TestCase):
             watch.log(text)
         with open(os.path.join(folder.name, "watch.log"), encoding="utf-8") as f:
             self.assertEqual(len(f.readlines()), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

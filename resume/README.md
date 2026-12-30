@@ -1,6 +1,6 @@
 # Chats that come back after a restart
 
-**Experimental.** Proven only in simulated restarts (the engine stopped and started, with the agents killed), never in a real reboot. Windows only. The layout does not need it.
+**Experimental.** Tried in simulated restarts and in one real Windows restart (Claude background chats and the agents view); its current timing only in simulated ones. Windows only. The layout does not need it.
 
 Herdr can start a command again in each terminal after a restart. These scripts tell it which command reopens each chat. Reopening shows the chat; it sends nothing to the agent.
 
@@ -57,7 +57,7 @@ It starts at your next login. Start it once by double-clicking the shortcut.
 
 ## Good to know
 
-- After a login the watcher opens Herdr if it is closed and there is something to bring back, waits a minute, then reopens what is missing.
+- After a login the watcher opens Herdr if it is closed and there is something to bring back, then reopens each view as soon as its shell is ready, usually within seconds. Anything with no terminal to go into waits up to a minute, so Herdr can bring it back itself first.
 - A background job that was working when Windows closed is stopped first with `claude stop`, so opening it does not set it working again. If that fails, you get the agents view instead of the job.
 - An agent started with extra flags is reopened with the ones that matter, including those that skip permission questions.
 - One-shot runs such as `codex exec` or `claude -p` are left alone.

@@ -21,6 +21,8 @@ import state  # noqa: E402
 import winproc  # noqa: E402
 
 SCAN_SECONDS = 15
+SETTLE_SECONDS = 60  # how long Herdr is given to bring its own terminals and chats back
+POLL_SECONDS = 1
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
 AGENT_EXES = ("claude.exe", "codex.exe", "opencode.exe", "agy.exe")
 
@@ -139,15 +141,16 @@ def unsafe_jobs(data, heartbeat, failed):
     return set(failed) - idle
 
 
-def reopen_actions(views, plan, terminals, shown_jobs, unsafe=frozenset()):
+def reopen_actions(views, plan, terminals, shown_jobs, unsafe=frozenset(), listed=False):
     """[("type", terminal, command) | ("tab", folder, argv), ...].
 
     A job in `unsafe` gets the agents view, which lists it, in place of `claude attach`.
 
     `views` are the tabs seen before the restart, `plan` is state.restore_plan's answer,
-    `terminals` maps each live terminal to what inside() says, `shown_jobs` are open again.
+    `terminals` maps each live terminal to what inside() says, `shown_jobs` are open again and
+    `listed` says an agents view has been opened already.
     """
-    actions, done, listed = [], set(shown_jobs), False
+    actions, done = [], set(shown_jobs)
     for terminal, view in views.items():
         if view["job"] in done:
             continue
@@ -245,6 +248,56 @@ def _stop_jobs(jobs):
     return failed
 
 
+def _at_prompt(terminal, screens):
+    """True once a terminal shows something that held still since the last look: a shell waiting
+    for a command. A blank or changing screen is still starting up."""
+    got = _run(["hc", "read", "--lines", "0", terminal])
+    text = "" if got.returncode else got.stdout.strip()
+    held = bool(text) and screens.get(terminal) == text
+    screens[terminal] = text
+    return held
+
+
+def _reopen(action, where, what):
+    result = _run(["hc", "send", where, what]) if action == "type" else _open_tab(where, what)
+    log(f"reopen {action} {where} {what} -> {result.returncode} {(result.stdout + result.stderr).strip()[:200]}")
+
+
+def bring_back(before, views, unsafe):
+    """Put each view back the moment its shell is ready, so the open window is not left empty.
+
+    What has no terminal to go into waits: Herdr may still be bringing the terminal or the chat
+    back itself, and opening it early would show it twice.
+    """
+    heartbeat = before["heartbeat"]
+    wanted = [e["session"] for e in before["sessions"].values()]
+    jobs = {e["job"] for e in before["sessions"].values() if e.get("job")} | {v["job"] for v in views.values()}
+    pending, done, listed, screens = dict(views), set(), False, {}
+    deadline = time.monotonic() + SETTLE_SECONDS
+    while True:
+        files, lines = claude_files(), agent_command_lines()
+        done |= jobs & {word for line in lines for word in line}
+        now_inside = {address: what[0] for address, what in terminals(files).items()}
+        ready = {t: v for t, v in pending.items() if now_inside.get(t) == "bare" and _at_prompt(t, screens)}
+        for action, terminal, command in reopen_actions(ready, [], now_inside, done, unsafe):
+            job = pending.pop(terminal)["job"]  # typed once: it looks empty until Claude is up
+            _reopen(action, terminal, command)
+            listed = listed or command == "claude agents"
+            if job:
+                done.add(job)
+        pending = {t: v for t, v in pending.items() if v["job"] not in done}
+        live = live_sessions(state.load(), files, lines, wanted)
+        plan = state.restore_plan(before["sessions"], heartbeat, live)
+        if time.monotonic() >= deadline or not (pending or reopen_actions({}, plan, now_inside, done, unsafe, listed)):
+            break
+        time.sleep(POLL_SECONDS)
+    rest = reopen_actions(pending, plan, now_inside, done, unsafe, listed)
+    if any(action == "tab" for action, _, _ in rest):
+        _wait_for_window()  # a tab needs the window, which may have been closed meanwhile
+    for action in rest:
+        _reopen(*action)
+
+
 def restore():
     before = state.load()
     heartbeat = before["heartbeat"]
@@ -258,18 +311,8 @@ def restore():
     if not _wait_for_window():
         log("the Herdr window did not open; nothing was reopened")
         return
-    time.sleep(60)  # Herdr relaunches its own terminals first
-    files, lines = claude_files(), agent_command_lines()
-    wanted = [e["session"] for e in before["sessions"].values()]
-    live = live_sessions(state.load(), files, lines, wanted)
-    jobs = {e["job"] for e in before["sessions"].values() if e.get("job")} | {v["job"] for v in views.values()}
-    shown_jobs = jobs & {word for line in lines for word in line}
-    plan = [(kind, e) for kind, e in state.restore_plan(before["sessions"], heartbeat, live)]
-    now_inside = {address: what[0] for address, what in terminals(files).items()}
-    unsafe = unsafe_jobs(before, heartbeat, failed)
-    for action, where, what in reopen_actions(views, plan, now_inside, shown_jobs, unsafe):
-        result = _run(["hc", "send", where, what]) if action == "type" else _open_tab(where, what)
-        log(f"reopen {action} {where} {what} -> {result.returncode} {(result.stdout + result.stderr).strip()[:200]}")
+    log("the Herdr window is open")
+    bring_back(before, views, unsafe_jobs(before, heartbeat, failed))
 
 
 def scan():
