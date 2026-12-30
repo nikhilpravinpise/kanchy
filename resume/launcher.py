@@ -26,9 +26,11 @@ import winproc  # noqa: E402
 PASS_THROUGH = {
     "codex": {"exec", "e", "review", "login", "logout", "mcp", "plugin", "app-server", "remote-control", "app",
               "completion", "update", "doctor", "sandbox", "debug", "apply", "cloud", "features", "help",
-              "agents", "mcp-server", "proto"},
+              "agents", "mcp-server", "proto", "queue", "archive", "delete", "unarchive", "migrate-rollouts",
+              "migrate-nfs-db", "exec-server"},
     "opencode": {"run", "serve", "web", "acp", "auth", "models", "upgrade", "uninstall", "agent", "mcp", "export",
-                 "import", "stats", "session", "github", "pr", "debug", "api", "service", "plugin", "mini"},
+                 "import", "stats", "session", "github", "pr", "debug", "api", "service", "plugin", "mini", "update",
+                 "reload", "machine", "pair"},
     "agy": {"agent", "agents", "changelog", "help", "install", "mcp", "models", "plugin", "plugins", "update",
             "usage", "acp", "conversations", "mic-serve", "remote-control"},
 }
@@ -190,11 +192,12 @@ def run(agent, args):
         return 127
     env = dict(os.environ)
     token = env.pop("OSC7577_TOKEN", None)
+    # Ctrl+C belongs to the agent: Python's own handler would kill it a quarter second later.
+    for name in ("SIGINT", "SIGBREAK"):
+        signal.signal(getattr(signal, name), lambda *_: None)
     if not token or not is_interactive(agent, args):
         return subprocess.call([real, *args])
 
-    for name in ("SIGINT", "SIGBREAK"):  # Ctrl+C belongs to the agent
-        signal.signal(getattr(signal, name), lambda *_: None)
     cwd, started, me = os.getcwd(), time.time(), os.getpid()
     child = subprocess.Popen([real, *args], env=env)
     session, registered = given_session(agent, args), False

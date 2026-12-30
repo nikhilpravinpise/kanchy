@@ -85,6 +85,11 @@ def inside(shell, children, names, command_line, interactive):
     """What a terminal is running: "chat" (a Claude session of its own), "front-end"
     (attach or agents view), "busy" (something else) or "bare" (just the shell)."""
     found, queue = "bare", list(children.get(shell, []))
+    # scoop's pwsh.exe only runs the real one as its child: that child is still the shell.
+    if "\\scoop\\shims\\" in str((command_line(shell) or [""])[0]).replace("/", "\\").lower():
+        for copy in [c for c in queue if names.get(c) == names.get(shell)]:
+            queue.remove(copy)
+            queue.extend(children.get(copy, []))
     while queue:
         pid = queue.pop()
         if names.get(pid) in ("conhost.exe", "openconsole.exe"):

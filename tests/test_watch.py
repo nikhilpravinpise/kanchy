@@ -53,6 +53,19 @@ class WhatATabShows(unittest.TestCase):
         self.assertEqual(watch.inside(10, {10: []}, names, lines.get, interactive=set()), "bare")
         self.assertEqual(watch.inside(10, {10: [20]}, {20: "node.exe"}, lines.get, interactive=set()), "busy")
 
+    def test_the_default_shell_through_scoop_is_still_bare(self):
+        # scoop's pwsh.exe is a launcher that runs the real pwsh.exe as its child.
+        names = {10: "pwsh.exe", 11: "pwsh.exe", 12: "python.exe", 13: "claude.exe", 14: "pwsh.exe"}
+        lines = {10: ["C:\\Users\\u/scoop/shims\\pwsh.exe"], 13: ["claude", "agents"]}
+        for children, expected in (({10: [11]}, "bare"), ({10: [11], 11: [12]}, "busy"),
+                                   ({10: [11], 11: [13]}, "front-end"), ({10: [11], 11: [14]}, "busy")):
+            self.assertEqual(watch.inside(10, children, names, lines.get, interactive=set()), expected, children)
+
+    def test_a_second_shell_inside_a_real_one_is_busy(self):
+        names = {10: "pwsh.exe", 11: "pwsh.exe"}
+        lines = {10: ["C:\\Program Files\\PowerShell\\7\\pwsh.exe"]}
+        self.assertEqual(watch.inside(10, {10: [11]}, names, lines.get, interactive=set()), "busy")
+
     def test_an_unreadable_title_keeps_the_previous_answer_and_old_views_age_out(self):
         views = {"t1": view(seen=NOW - 30), "t2": view(seen=NOW - 2 * 86400)}
         watch.merge_views(views, {"t1": None, "t3": ("agents", None, "C:\\Work")}, NOW)

@@ -30,51 +30,24 @@ There is no installer, because this touches your own settings. Replace `C:\path\
 }
 ```
 
-**2. Codex, OpenCode and Agy.** Add this to your PowerShell profile (`notepad $PROFILE`). Outside Herdr it does nothing.
+**2. Codex, OpenCode and Agy.** This needs [Scoop](https://scoop.sh), for its small `shim.exe`. Build the three starter programs once, and again if Python or this folder moves:
 
 ```powershell
-$resumeLauncher = 'C:\path\to\kanchy\resume\launcher.py'
-$resumePython = 'C:\path\to\python.exe'
-if ($env:OSC7577_TOKEN -and (Test-Path $resumeLauncher) -and (Test-Path $resumePython)) {
-    $Host.UI.RawUI.WindowTitle = 'PowerShell'
-    foreach ($agent in 'codex', 'opencode', 'agy') {
-        Set-Item "function:global:$agent" ([scriptblock]::Create(@"
-`$launch = @('-I', '$resumeLauncher', '$agent') + `$args
-if (`$MyInvocation.ExpectingInput) { `$input | & '$resumePython' @launch }
-else { & '$resumePython' @launch }
-"@))
-    }
-}
+& 'C:\path\to\python.exe' -I 'C:\path\to\kanchy\resume\shims.py'
 ```
 
-**3. The shell, if yours is a shim.** The watcher only puts a chat back into a terminal whose shell is idle. If the `pwsh.exe` that Herdr starts is a shim, as with Scoop, the shim runs the real one as a child, so the terminal always looks busy. Check with `(Get-Command pwsh).Source`: a path with `shims` in it means you need this. Otherwise skip to step 4.
-
-Name the real program in `%APPDATA%\herdr-core\config.toml`:
-
-```toml
-shell = ["C:\\path\\to\\the\\real\\pwsh.exe"]
-restore_screen = true
-```
-
-With Scoop that is `...\\scoop\\apps\\pwsh\\current\\pwsh.exe`. `restore_screen` brings back what the terminal had on screen; it is optional.
-
-With its own `shell` setting Herdr no longer adds its prompt hook, so workstream names and the folders of new tabs stop following `cd`. Put this at the end of your PowerShell profile, after anything that sets your prompt, to do that job:
+Then add this to your PowerShell profile (`notepad $PROFILE`). Outside Herdr it does nothing.
 
 ```powershell
-if ($env:OSC7577_TOKEN -and -not $global:__herdr_prompt) {
-    $global:__herdr_prompt = $function:prompt
-    function global:prompt {
-        $text = & $global:__herdr_prompt
-        $here = $ExecutionContext.SessionState.Path.CurrentLocation
-        if ($here.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $here.ProviderPath } catch {} }
-        $text
-    }
-}
+$herdrAgents = 'C:\path\to\kanchy\resume\agents.ps1'
+if (Test-Path $herdrAgents) { . $herdrAgents }
 ```
 
-Both take effect in terminals opened after the engine next starts.
+Inside Herdr, `codex`, `opencode` and `agy` then point at those programs. They pass your arguments, pipes and exit codes through unchanged. It takes effect in new terminals.
 
-**4. The watcher.** Press `Win+R`, run `shell:startup`, and make a shortcut there with this target:
+Leave Herdr's `shell` setting alone: with a shell of your own in `config.toml`, Herdr stops adding the hook that follows `cd`. A Scoop `pwsh` works as it is. Adding `restore_screen = true` to `%APPDATA%\herdr-core\config.toml` brings back what each terminal had on screen; that is optional.
+
+**3. The watcher.** Press `Win+R`, run `shell:startup`, and make a shortcut there with this target:
 
 ```text
 C:\path\to\pythonw.exe -I "C:\path\to\kanchy\resume\watch.py"
@@ -91,4 +64,4 @@ It starts at your next login. Start it once by double-clicking the shortcut.
 
 ## Take it out
 
-Remove the hook, both profile blocks, the `shell` line in `config.toml` and the shortcut, end the `pythonw.exe` that runs `watch.py`, and delete `%LOCALAPPDATA%\kanchy`.
+Remove the hook, the profile lines and the shortcut, end the `pythonw.exe` that runs `watch.py`, and delete `%LOCALAPPDATA%\kanchy`.
