@@ -1,0 +1,3 @@
+# Third-party code is kept as it was published.
+extend-exclude = ["mods"]
+line-length = 120

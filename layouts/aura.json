@@ -1,0 +1,322 @@
+{
+  "id": "root",
+  "type": "row",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "children": [
+        {
+          "id": "sidebar-head",
+          "type": "block",
+          "content": {
+            "mod": "factory-sidebar",
+            "props": {
+              "part": "head"
+            }
+          },
+          "size": {
+            "px": 46
+          },
+          "window_drag": true
+        },
+        {
+          "id": "sidebar-nav",
+          "type": "block",
+          "content": {
+            "mod": "factory-sidebar",
+            "props": {
+              "part": "nav"
+            }
+          },
+          "size": {
+            "px": 156
+          }
+        },
+        {
+          "id": "dock-switch",
+          "type": "block",
+          "content": {
+            "mod": "aura-dock",
+            "props": {
+              "part": "switch"
+            }
+          },
+          "size": {
+            "px": 34
+          }
+        },
+        {
+          "id": "lists-stack",
+          "type": "stack",
+          "children": [
+            {
+              "id": "sidebar-lists",
+              "type": "block",
+              "content": {
+                "mod": "factory-sidebar",
+                "props": {
+                  "part": "list"
+                }
+              },
+              "min": 120
+            },
+            {
+              "id": "inbox",
+              "type": "block",
+              "content": {
+                "mod": "t3-inbox"
+              }
+            }
+          ],
+          "active": "sidebar-lists",
+          "size": {
+            "weight": 1
+          },
+          "min": 120
+        },
+        {
+          "id": "usage-side",
+          "type": "block",
+          "content": {
+            "mod": "agent-usage",
+            "props": {
+              "role": "side"
+            }
+          },
+          "size": {
+            "px": 62
+          }
+        },
+        {
+          "id": "dock-now",
+          "type": "block",
+          "content": {
+            "mod": "aura-dock",
+            "props": {
+              "part": "now"
+            }
+          },
+          "size": {
+            "px": 56
+          }
+        },
+        {
+          "id": "sidebar-footer",
+          "type": "block",
+          "content": {
+            "mod": "factory-sidebar",
+            "props": {
+              "part": "foot"
+            }
+          },
+          "size": {
+            "px": 60
+          }
+        }
+      ],
+      "size": {
+        "px": 268
+      },
+      "min": 44,
+      "max": 460,
+      "background": "chrome"
+    },
+    {
+      "id": "work-column",
+      "type": "column",
+      "children": [
+        {
+          "id": "work-body",
+          "type": "row",
+          "children": [
+            {
+              "id": "main-stack",
+              "type": "stack",
+              "children": [
+                {
+                  "id": "work",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "pane"
+                        },
+                        "reveal": "always",
+                        "height": 30,
+                        "position": "top"
+                      },
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "radius": 10,
+                      "gap": 8,
+                      "lone": true
+                    }
+                  },
+                  "padding": 10
+                },
+                {
+                  "id": "home",
+                  "type": "block",
+                  "content": {
+                    "mod": "factory-home"
+                  },
+                  "background": {
+                    "image": "mods/factory-home/halftone.png",
+                    "fit": "cover"
+                  }
+                }
+              ],
+              "active": "work",
+              "size": {
+                "weight": 1
+              },
+              "min": 0
+            },
+            {
+              "id": "panel",
+              "type": "column",
+              "children": [
+                {
+                  "id": "panel-body",
+                  "type": "stack",
+                  "children": [
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": {
+                        "mod": "file-explorer"
+                      }
+                    },
+                    {
+                      "id": "changes",
+                      "type": "block",
+                      "content": {
+                        "mod": "git-panel"
+                      }
+                    },
+                    {
+                      "id": "search",
+                      "type": "block",
+                      "content": {
+                        "mod": "project-search",
+                        "props": {
+                          "back": {
+                            "stack": "panel-body",
+                            "child": "files"
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "active": "files",
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 0
+                }
+              ],
+              "size": {
+                "px": 368
+              },
+              "min": 280,
+              "max": 900,
+              "hidden": true,
+              "background": "canvas",
+              "padding": 10
+            }
+          ],
+          "gap": 0
+        },
+        {
+          "id": "status-row",
+          "type": "row",
+          "children": [
+            {
+              "id": "status",
+              "type": "block",
+              "content": {
+                "mod": "factory-status"
+              },
+              "size": {
+                "weight": 1
+              }
+            },
+            {
+              "id": "quick-actions-status",
+              "type": "block",
+              "content": {
+                "mod": "quick-actions",
+                "props": {
+                  "part": "status"
+                }
+              },
+              "size": {
+                "px": 34
+              }
+            }
+          ],
+          "size": {
+            "px": 28
+          },
+          "background": "canvas"
+        },
+        {
+          "id": "search-keys-row",
+          "type": "row",
+          "children": [
+            {
+              "id": "search-keys",
+              "type": "block",
+              "content": {
+                "mod": "project-search",
+                "props": {
+                  "keys": true,
+                  "show": {
+                    "stack": "panel-body",
+                    "child": "search",
+                    "panel": "panel"
+                  }
+                }
+              },
+              "size": {
+                "px": 0
+              }
+            }
+          ],
+          "size": {
+            "px": 0
+          }
+        }
+      ]
+    }
+  ],
+  "background": "canvas",
+  "theme": "factory",
+  "terminal_padding": [
+    16,
+    20
+  ],
+  "divider": {
+    "width": 1,
+    "color": "canvas"
+  },
+  "titlebar": "none",
+  "traffic_lights": [
+    16,
+    15
+  ],
+  "preview": "layouts/aura.svg",
+  "link_handlers": [
+    "editor-links"
+  ]
+}
