@@ -62,7 +62,7 @@ The layout is named `aura`. Left to right: the sidebar (268px, `#0a0a0a`), the w
 - Files and Changes in the status line show the panel, and hide it when pressed again. `Alt+Shift+F` shows Search in the same place.
 - The agent count in the status line opens Herdr's own list of agents.
 - A file opens in the editor beside the terminal. A PDF gets a preview tab of its own.
-- `Alt+Shift+U`, or a click on the bars, opens the usage dialog with weekly limits, forecasts, projects and cost. Hovering a bar says when it resets.
+- `Alt+Shift+U`, or a click on the bars, opens the usage dialog with weekly limits, forecasts, projects and cost. Hovering a bar says how much is used and how old the reading is.
 - `Alt+Shift+G` goes to anything open, `Alt+Shift+O` to a file, `Alt+Q` to Quick Actions.
 
 **The usage bars** show the 5-hour window, never the week, for an agent that has one. After a reset the row says "Awaiting reading" until there is a new figure.
