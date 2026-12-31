@@ -7,6 +7,7 @@ ntdll = ctypes.WinDLL("ntdll")
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
 QUERY_LIMITED = 0x1000
+SYNCHRONIZE = 0x00100000
 STILL_ACTIVE = 259
 PROCESS_COMMAND_LINE_INFORMATION = 60
 
@@ -21,6 +22,10 @@ ntdll.NtQueryInformationProcess.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_voi
 shell32.CommandLineToArgvW.restype = ctypes.POINTER(w.LPWSTR)
 shell32.CommandLineToArgvW.argtypes = [w.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
 kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+kernel32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+kernel32.WaitForSingleObject.restype = w.DWORD
+kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
+kernel32.CreateMutexW.restype = w.HANDLE
 
 
 class ProcessEntry(ctypes.Structure):
@@ -116,3 +121,21 @@ def command_line(pid):
         return [argv[i] for i in range(count.value)]
     finally:
         kernel32.LocalFree(argv)
+
+
+class Window:
+    """A process to wait on: the Herdr window a watcher belongs to."""
+
+    def __init__(self, pid):
+        self.handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+
+    def closed(self, seconds=0):
+        """Wait up to `seconds` for it to end. True once it has, or if it was never there."""
+        return not self.handle or kernel32.WaitForSingleObject(self.handle, int(seconds * 1000)) == 0
+
+
+def own_mutex(name, seconds):
+    """Hold a named mutex for as long as this process lives. False if another kept it for `seconds`."""
+    mutex = kernel32.CreateMutexW(None, False, name)
+    # 0: it is ours now. 0x80: its owner ended without letting go, so it is ours too.
+    return bool(mutex) and kernel32.WaitForSingleObject(mutex, int(seconds * 1000)) in (0, 0x80)

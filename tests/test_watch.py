@@ -154,15 +154,16 @@ class Restart:
 
     `inside(now)` maps live terminals to what runs in them, `screen(terminal, now)` is what each
     one shows and `live(now)` the chats running again. Every program restore() would call is
-    recorded with the second it was called at.
+    recorded with the second it was called at. It also stands in for the Herdr window, which
+    the person closes at `quits_at`.
     """
 
     def __init__(self, test, views=None, sessions=None, inside=None, screen=None, live=None,
-                 command_lines=(), stop_code=0):
+                 command_lines=(), stop_code=0, quits_at=None, quits_on_tab=False):
         folder = tempfile.TemporaryDirectory()
         test.addCleanup(folder.cleanup)
         os.environ["RESUME_STATE_FILE"] = os.path.join(folder.name, "state.json")
-        test.addCleanup(os.environ.pop, "RESUME_STATE_FILE")
+        test.addCleanup(os.environ.pop, "RESUME_STATE_FILE", None)
         self.home, self.now = folder.name, 0.0
         views = {t: {**v, "cwd": self.home} for t, v in (views or {}).items()}
         sessions = {f"claude:{e['session']}": {**e, "cwd": self.home} for e in sessions or []}
@@ -171,10 +172,12 @@ class Restart:
         self.screen = screen or (lambda terminal, now: "PS C:\\Work>")
         self.live = live or (lambda now: set())
         self.command_lines, self.stop_code = list(command_lines), stop_code
-        self.calls, self.typed, self.tabs, self.window = [], [], [], []
+        self.calls, self.typed, self.tabs = [], [], []
+        self.quits_at, self.quits_on_tab, self.finished = quits_at, quits_on_tab, None
 
-    def sleep(self, seconds):
-        self.now += seconds
+    def closed(self, seconds=0):
+        self.now = self.now + seconds if self.quits_at is None else min(self.now + seconds, self.quits_at)
+        return self.quits_at is not None and self.now >= self.quits_at
 
     def monotonic(self):
         return self.now
@@ -190,20 +193,18 @@ class Restart:
             self.typed.append((self.now, command[2], command[3]))
         elif command[1:3] == ["do", "tab.new"]:
             self.tabs.append((self.now, json.loads(command[3])["argv"]))
+            if self.quits_on_tab:
+                self.quits_at = self.now
         return subprocess.CompletedProcess(command, code, out, "")
-
-    def open_window(self):
-        self.window.append(self.now)
-        return True
 
     def restore(self):
         with mock.patch.multiple(
                 watch, _run=self.run_command, time=self, claude_files=lambda: [],
                 agent_command_lines=lambda: self.command_lines,
-                live_sessions=lambda *a, **k: self.live(self.now), _wait_for_window=self.open_window,
+                live_sessions=lambda *a, **k: self.live(self.now), _window_answers=lambda window: True,
                 terminals=lambda files: {t: (kind, "", self.home) for t, kind in self.inside(self.now).items()},
                 log=lambda text: None):
-            watch.restore()
+            self.finished = watch.restore(self)
         return self
 
 
@@ -246,10 +247,35 @@ class WhileHerdrComesBack(unittest.TestCase):
         self.assertEqual(ran.typed, [(6.0, "t1", "claude attach j1")])
         self.assertEqual(ran.tabs, [])
 
-    def test_a_terminal_that_never_comes_back_gets_a_tab_with_the_window_open_again(self):
+    def test_a_terminal_that_never_comes_back_gets_a_new_tab_after_the_wait(self):
         ran = Restart(self, views={"t1": view()}, inside=lambda now: {}).restore()
         self.assertEqual(ran.tabs, [(watch.SETTLE_SECONDS, ["claude", "attach", "j1"])])
-        self.assertEqual(ran.window, [0.0, watch.SETTLE_SECONDS])
+
+    def test_quitting_part_way_leaves_the_rest_for_the_next_time(self):
+        ran = Restart(self, views={"t1": view()}, sessions=[entry()], quits_at=10).restore()
+        self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude attach j1")])
+        self.assertEqual((ran.tabs, ran.finished, ran.now), ([], False, 10))
+
+    def test_quitting_as_the_wait_ends_opens_no_tabs(self):
+        ran = Restart(self, views={"t1": view()}, inside=lambda now: {}, quits_at=watch.SETTLE_SECONDS).restore()
+        self.assertEqual((ran.tabs, ran.finished), ([], False))
+
+    def test_quitting_while_tabs_are_opening_stops_and_keeps_the_record(self):
+        ran = Restart(self, views={"t1": view(), "t2": view("agents")}, inside=lambda now: {},
+                      quits_on_tab=True).restore()
+        self.assertEqual((len(ran.tabs), ran.finished), (1, False))
+        ran = Restart(self, views={"t1": view()}, inside=lambda now: {}, quits_on_tab=True).restore()
+        self.assertEqual((len(ran.tabs), ran.finished), (1, False))  # the last one may not have opened
+
+    def test_an_idle_job_is_stopped_too_because_the_last_save_may_be_old(self):
+        # Agents keep running after Herdr is closed, so "idle" at the last save says little.
+        idle = entry(session="sid-j5", tab=False, job="j5", argv=None, busy=False)
+        ran = Restart(self, sessions=[idle]).restore()
+        self.assertIn(["claude", "stop", "j5"], ran.calls)
+        self.assertEqual((ran.typed, ran.tabs), ([], []))
+
+    def test_a_restore_that_runs_to_the_end_says_so(self):
+        self.assertTrue(Restart(self, views={"t1": view()}).restore().finished)
 
     def test_a_chat_herdr_brings_back_late_is_not_opened_twice(self):
         ran = Restart(self, sessions=[entry()], live=lambda now: {"s1"} if now >= 30 else set()).restore()
@@ -269,6 +295,111 @@ class WhileHerdrComesBack(unittest.TestCase):
         ran = Restart(self, views={"t1": view()}, sessions=[job("j1"), job("j9")], stop_code=1).restore()
         self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude agents")])
         self.assertEqual(ran.tabs, [])
+
+
+class Window:
+    """A window that stays open for `looks` waits, then is closed."""
+
+    def __init__(self, looks):
+        self.looks, self.waits = looks, []
+
+    def closed(self, seconds=0):
+        self.waits.append(seconds)
+        self.looks -= 1
+        return self.looks < 0
+
+
+class StartingWithHerdr(unittest.TestCase):
+    def test_terminals_were_lost_only_if_the_engine_started_after_the_last_save(self):
+        self.assertTrue(watch.needs_restore(NOW, NOW + 60))
+        self.assertTrue(watch.needs_restore(NOW, None))  # no terminal came back at all
+        self.assertFalse(watch.needs_restore(NOW, NOW - 3600))  # the window was only closed and opened again
+        self.assertFalse(watch.needs_restore(None, NOW))  # nothing was ever saved
+
+    def test_the_engine_is_as_old_as_its_oldest_holder(self):
+        status = {"holders": [{"pid": 2}, {"pid": 1}, {"pid": 3}]}
+        filetime = {1: (NOW + 11644473600) * 1e7, 2: (NOW + 11644473600 + 50) * 1e7, 3: None}
+
+        def run(command, timeout=60):
+            return subprocess.CompletedProcess(command, 0, json.dumps(status), "")
+
+        with mock.patch.object(watch, "_run", run), mock.patch.object(watch.winproc, "start_time", filetime.get):
+            self.assertAlmostEqual(watch.engine_started(), NOW, places=2)
+            status["holders"] = []
+            self.assertIsNone(watch.engine_started())
+            status["pid"] = 2  # an engine with no terminals is as old as its core
+            self.assertAlmostEqual(watch.engine_started(), NOW + 50, places=2)
+            status.update(holders=[{"pid": 1}], pid=2)  # an update replaces the core, not the holder
+            self.assertAlmostEqual(watch.engine_started(), NOW, places=2)
+
+    def test_it_never_starts_herdr(self):
+        def run(command, timeout=60):
+            return subprocess.CompletedProcess(command, 1, "", "no window")
+
+        with mock.patch.object(watch, "_run", run), \
+                mock.patch.object(watch.subprocess, "Popen", side_effect=AssertionError("started a program")):
+            self.assertFalse(watch._window_answers(Window(looks=2)))
+
+    def follow(self, looks, shutting_down=lambda: False):
+        scans = []
+        with mock.patch.multiple(watch, scan=lambda: scans.append(1), shutting_down=shutting_down,
+                                 log=lambda text: None):
+            window = Window(looks)
+            watch.follow(window)
+        return len(scans), window.waits
+
+    def test_it_saves_while_the_window_is_open_and_once_more_when_it_is_closed(self):
+        self.assertEqual(self.follow(looks=2), (4, [watch.SCAN_SECONDS] * 3))
+
+    def test_a_window_closed_by_a_shutdown_is_not_saved_over_the_last_full_picture(self):
+        answers = iter([False, True])
+        self.assertEqual(self.follow(looks=0, shutting_down=lambda: next(answers))[0], 1)
+
+    def run_watcher(self, needed, finished):
+        did = []
+        with mock.patch.multiple(watch, wait_for_engine=lambda window: None, needs_restore=lambda *a: needed,
+                                 restore=lambda window: did.append("restore") or finished,
+                                 follow=lambda window: did.append("follow"), log=lambda text: None), \
+                mock.patch.object(watch.state, "load", lambda: {"heartbeat": NOW}):
+            watch.run(Window(looks=1))
+        return did
+
+    def test_it_restores_then_keeps_saving(self):
+        self.assertEqual(self.run_watcher(needed=True, finished=True), ["restore", "follow"])
+        self.assertEqual(self.run_watcher(needed=False, finished=True), ["follow"])
+
+    def test_after_quitting_part_way_nothing_is_saved_so_the_next_open_finishes(self):
+        self.assertEqual(self.run_watcher(needed=True, finished=False), ["restore"])
+
+    def test_nothing_is_recorded_while_the_engine_is_down(self):
+        with mock.patch.object(watch, "engine_running", lambda: False), \
+                mock.patch.object(watch.state, "update", side_effect=AssertionError("saved")):
+            watch.scan()
+
+
+class OneWatcher(unittest.TestCase):
+    def start(self, *windows):
+        held, waited, ran = set(), [], []
+
+        def own(name, seconds):
+            if name in held:
+                waited.append(seconds)
+                return False
+            held.add(name)
+            return True
+
+        with mock.patch.multiple(watch.winproc, own_mutex=own, Window=lambda pid: pid), \
+                mock.patch.object(watch, "run", ran.append):
+            for window in windows:
+                watch.main(["--window", str(window)])
+        return ran, waited
+
+    def test_a_window_gets_one_however_often_its_mod_asks(self):
+        # Herdr reloads every mod whenever a file in its folder is saved.
+        self.assertEqual(self.start(7, 7), ([7], [0]))
+
+    def test_the_next_window_waits_for_the_last_ones_to_finish(self):
+        self.assertEqual(self.start(7, 8), ([7], [120]))
 
 
 class AlreadyRunning(unittest.TestCase):

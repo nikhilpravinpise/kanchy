@@ -133,7 +133,7 @@ Mods run with your rights, so here is what these do:
 
 ## Chats that come back after a restart (experimental)
 
-[`resume/`](resume/README.md) tries to reopen your Claude, Codex, OpenCode and Agy chats after Windows restarts. You set it up by hand, and the layout works without it. It has been through simulated restarts and one real one, which brought back Claude background chats and the agents view.
+[`resume/`](resume/README.md) tries to reopen your Claude, Codex, OpenCode and Agy chats after Windows restarts, when you next open Herdr. Nothing of it starts at login. You set it up by hand, and the layout works without it. This way of starting has been through simulated restarts only; an earlier version went through one real one.
 
 ## Known limits
 

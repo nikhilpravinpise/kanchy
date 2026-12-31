@@ -1,6 +1,6 @@
 # Chats that come back after a restart
 
-**Experimental.** Tried in simulated restarts and in one real Windows restart (Claude background chats and the agents view); its current timing only in simulated ones. Windows only. The layout does not need it.
+**Experimental.** The way it starts now (with Herdr, not at login) has been tried in simulated restarts only. An earlier version went through one real Windows restart. Windows only. The layout does not need it.
 
 Herdr can start a command again in each terminal after a restart. These scripts tell it which command reopens each chat. Reopening shows the chat; it sends nothing to the agent.
 
@@ -8,7 +8,8 @@ Herdr can start a command again in each terminal after a restart. These scripts 
 | --- | --- |
 | `claude_hook.py` | Claude Code chats started directly in a Herdr terminal |
 | `launcher.py` | Codex, OpenCode and Agy, which have no hook that can do this |
-| `watch.py` | Claude background jobs and the agents view; looks every 15 seconds, and reopens what is missing after a login |
+| `watch.py` | Claude background jobs and the agents view; runs while a Herdr window is open, looks every 15 seconds, and reopens what a restart closed |
+| `session-keeper/`, `start.py` | a small mod that starts `watch.py` each time Herdr opens |
 
 It keeps folders, session ids and launch flags in `%LOCALAPPDATA%\kanchy`, with a log in `watch.log`. Nothing leaves your computer.
 
@@ -47,21 +48,33 @@ Inside Herdr, `codex`, `opencode` and `agy` then point at those programs. They p
 
 Leave Herdr's `shell` setting alone: with a shell of your own in `config.toml`, Herdr stops adding the hook that follows `cd`. A Scoop `pwsh` works as it is. Adding `restore_screen = true` to `%APPDATA%\herdr-core\config.toml` brings back what each terminal had on screen; that is optional.
 
-**3. The watcher.** Press `Win+R`, run `shell:startup`, and make a shortcut there with this target:
+**3. The watcher.** Herdr starts it when it opens. Nothing starts at login.
 
-```text
-C:\path\to\pythonw.exe -I "C:\path\to\kanchy\resume\watch.py"
+Copy the whole `resume\session-keeper` folder into `%USERPROFILE%\.config\herdr-app\mods\` in one go, and set the two paths at the top of the copied `main.js`. If an empty column appears beside your panes, Herdr saw `main.js` before `mod.json`: delete the wide `session-keeper` block it added to `layouts\aura.json`.
+
+A mod only runs while it has a block in the layout, so give it an empty one. In `%USERPROFILE%\.config\herdr-app\layouts\aura.json`, find the row with the id `search-keys-row` and add this to its `children`, after the block that is there:
+
+```json
+{ "id": "session-keeper", "type": "block", "content": { "mod": "session-keeper" }, "size": { "px": 0 } }
 ```
 
-It starts at your next login. Start it once by double-clicking the shortcut.
+Close Herdr and open it again. After a few seconds `%LOCALAPPDATA%\kanchy\state.json` has a fresh `heartbeat`: the watcher is saving.
+
+If you set up an earlier version, delete the shortcut you made in `shell:startup` and end the `pythonw.exe` that runs `watch.py`.
 
 ## Good to know
 
-- After a login the watcher opens Herdr if it is closed and there is something to bring back, then reopens each view as soon as its shell is ready, usually within seconds. Anything with no terminal to go into waits up to a minute, so Herdr can bring it back itself first.
-- A background job that was working when Windows closed is stopped first with `claude stop`, so opening it does not set it working again. If that fails, you get the agents view instead of the job.
+- The watcher runs while a Herdr window is open. It saves every 15 seconds and once more when you close the window, then ends. It never opens Herdr.
+- After a restart, open Herdr. Each view is reopened as soon as its shell is ready, usually within seconds. Anything with no terminal to go into waits up to a minute, so Herdr can bring it back itself first. If you close Herdr before that is done, the rest comes back the next time.
+- Closing only the window restores nothing, because the terminals and agents are still running.
+- You get back what was saved while Herdr was open. A background job or agents view started after you close it is not recorded.
+- It starts only if the layout with the block is showing.
+- After a restart, a saved background job that is no longer running is stopped first with `claude stop`, so opening it does not set it working again. If that fails for a job that was working, you get the agents view instead of the job. A job you open somewhere else before opening Herdr may carry on by itself.
 - An agent started with extra flags is reopened with the ones that matter, including those that skip permission questions.
 - One-shot runs such as `codex exec` or `claude -p` are left alone.
+- Running `install.py --replace` again moves your layout aside, so add the block again.
+- If you run Herdr with its own `HERDR_APP_HOME`, the watcher starts only when `RESUME_STATE_FILE` and `HC_SESSION` are set too, so a second copy of Herdr cannot overwrite the record.
 
 ## Take it out
 
-Remove the hook, the profile lines and the shortcut, end the `pythonw.exe` that runs `watch.py`, and delete `%LOCALAPPDATA%\kanchy`.
+Remove the hook, the profile lines, the `session-keeper` block and mod folder, end any `pythonw.exe` that runs `watch.py`, and delete `%LOCALAPPDATA%\kanchy`.

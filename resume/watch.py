@@ -1,4 +1,5 @@
-"""Started at login: put back what a restart closed, then keep noting what is on screen.
+"""Runs while a Herdr window is open: put back what a restart closed, then keep noting what is
+on screen, once more when the window is closed. Herdr starts it (start.py); nothing starts Herdr.
 
 Herdr brings its own terminals back, and reruns what an agent registered. This covers the
 rest: tabs showing a background Claude job or the agents view (no hook runs there), jobs
@@ -7,6 +8,7 @@ the command that reopens a view, into an empty shell. No agent is ever sent a me
 """
 import ctypes
 import glob
+import hashlib
 import json
 import os
 import re
@@ -125,8 +127,12 @@ def _recent(items, heartbeat):
 
 
 def jobs_to_stop(data, heartbeat, running):
-    """Dead jobs that would carry on by themselves if merely attached to."""
-    jobs = [e["job"] for e in _recent(data["sessions"].values(), heartbeat) if e.get("job") and e.get("busy")]
+    """Dead jobs that would carry on by themselves if merely attached to.
+
+    Idle at the last save is not safe: that can be hours before the restart, and agents keep
+    working after Herdr is closed.
+    """
+    jobs = [e["job"] for e in _recent(data["sessions"].values(), heartbeat) if e.get("job")]
     jobs += [v["job"] for v in _recent(data["views"].values(), heartbeat) if v["job"]]
     return sorted(set(jobs) - set(running))
 
@@ -188,18 +194,14 @@ def _run(command, timeout=60):
         return subprocess.CompletedProcess(command, 1, "", repr(error))
 
 
-def _wait_for_window(seconds=90):
-    if _run(["herdr-app", "status"]).returncode:
-        try:
-            subprocess.Popen([shutil.which("herdr-app") or "herdr-app"], creationflags=subprocess.DETACHED_PROCESS)
-        except OSError as error:
-            log(f"could not start herdr-app: {error!r}")
-    deadline = time.time() + seconds
-    while time.time() < deadline:
+def _window_answers(window, seconds=90):
+    """Wait for the open window to take commands. Never starts one: only the person opens Herdr."""
+    deadline = time.monotonic() + seconds
+    while True:
         if not _run(["herdr-app", "status"]).returncode:
             return True
-        time.sleep(2)
-    return False
+        if time.monotonic() >= deadline or window.closed(2):
+            return False
 
 
 def engine_running():
@@ -263,11 +265,12 @@ def _reopen(action, where, what):
     log(f"reopen {action} {where} {what} -> {result.returncode} {(result.stdout + result.stderr).strip()[:200]}")
 
 
-def bring_back(before, views, unsafe):
+def bring_back(before, views, unsafe, window):
     """Put each view back the moment its shell is ready, so the open window is not left empty.
 
     What has no terminal to go into waits: Herdr may still be bringing the terminal or the chat
-    back itself, and opening it early would show it twice.
+    back itself, and opening it early would show it twice. False if the window was closed before
+    the end.
     """
     heartbeat = before["heartbeat"]
     wanted = [e["session"] for e in before["sessions"].values()]
@@ -290,32 +293,34 @@ def bring_back(before, views, unsafe):
         plan = state.restore_plan(before["sessions"], heartbeat, live)
         if time.monotonic() >= deadline or not (pending or reopen_actions({}, plan, now_inside, done, unsafe, listed)):
             break
-        time.sleep(POLL_SECONDS)
-    rest = reopen_actions(pending, plan, now_inside, done, unsafe, listed)
-    if any(action == "tab" for action, _, _ in rest):
-        _wait_for_window()  # a tab needs the window, which may have been closed meanwhile
-    for action in rest:
+        if window.closed(POLL_SECONDS):
+            return False
+    for action in reopen_actions(pending, plan, now_inside, done, unsafe, listed):
+        if window.closed():
+            return False
         _reopen(*action)
+    return not window.closed()  # a tab asked for as the window closed may not have opened
 
 
-def restore():
+def restore(window):
+    """Bring back what a restart closed. False if the window was closed before it was done."""
     before = state.load()
     heartbeat = before["heartbeat"]
     if heartbeat is None:
-        return
+        return True
     views = {t: v for t, v in before["views"].items() if v["seen"] >= heartbeat - state.GRACE}
-    if not views and not state.restore_plan(before["sessions"], heartbeat, set()):
-        return
     # Before anything can attach to them.
     failed = _stop_jobs(jobs_to_stop(before, heartbeat, job_names(claude_files())))
-    if not _wait_for_window():
-        log("the Herdr window did not open; nothing was reopened")
-        return
-    log("the Herdr window is open")
-    bring_back(before, views, unsafe_jobs(before, heartbeat, failed))
+    if _window_answers(window):
+        log("the Herdr window is open")
+    elif window.closed():
+        return False
+    return bring_back(before, views, unsafe_jobs(before, heartbeat, failed), window)
 
 
 def scan():
+    if not engine_running():  # nothing to see: the last record stands
+        return
     files, now = claude_files(), time.time()
     jobs = job_names(files)
     found = {}
@@ -331,33 +336,82 @@ def scan():
     state.update(fold)
 
 
-def logon_time():
-    """When the desktop of this login appeared: the oldest running explorer.exe."""
-    starts = [winproc.start_time(pid) for pid, name in winproc.processes() if name == "explorer.exe"]
-    starts = [s for s in starts if s]
-    return min(starts) / 1e7 - 11644473600 if starts else time.time()
+def engine_started():
+    """When the oldest process of Herdr's engine started, or None if it is not running.
 
-
-def main():
-    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\kanchy-watch")
-    if not mutex or ctypes.windll.kernel32.GetLastError() == 183:  # already running
-        return
+    The terminals live in the holders, which outlive an update of the core.
+    """
+    got = _run(["hc", "server", "status", "--json"])
+    if got.returncode:
+        return None
     try:
-        heartbeat = state.load()["heartbeat"]
-        # Restarted by hand in the same login, nothing was closed: leave the screen alone.
-        if heartbeat and heartbeat < logon_time():
-            restore()
+        status = json.loads(got.stdout)
+    except ValueError:
+        return None
+    pids = [h["pid"] for h in status.get("holders") or []] + [status.get("pid")]
+    starts = [s for s in (winproc.start_time(p) for p in pids if p) if s]
+    return min(starts) / 1e7 - 11644473600 if starts else None
+
+
+def wait_for_engine(window, seconds=60):
+    """engine_started(), giving a window that has just opened the time to bring its engine up."""
+    deadline = time.monotonic() + seconds
+    while True:
+        started = engine_started()
+        if started is not None or time.monotonic() >= deadline or window.closed(POLL_SECONDS):
+            return started
+
+
+def needs_restore(heartbeat, started):
+    """Were terminals lost since the last save? Not if the engine holding them is older than it."""
+    return heartbeat is not None and (started is None or started > heartbeat)
+
+
+def shutting_down():
+    return bool(ctypes.windll.user32.GetSystemMetrics(0x2000))
+
+
+def _save():
+    try:
+        # While Windows shuts down, agents die one by one: keep the last full picture.
+        if not shutting_down():
+            scan()
+    except Exception as error:
+        log(f"scan failed: {error!r}")
+
+
+def follow(window):
+    """Save what is on screen while the window is open, and once more when it is closed: the
+    terminals and agents keep running after it."""
+    _save()
+    while not window.closed(SCAN_SECONDS):
+        _save()
+    _save()
+
+
+def run(window):
+    try:
+        started = wait_for_engine(window)
+        if needs_restore(state.load()["heartbeat"], started) and not restore(window):
+            return  # closed part-way: the old record stays, and the next open finishes
     except Exception as error:
         log(f"restore failed: {error!r}")
-    while True:
-        try:
-            # While Windows shuts down, agents die one by one: keep the last full picture.
-            if not ctypes.windll.user32.GetSystemMetrics(0x2000):
-                scan()
-        except Exception as error:
-            log(f"scan failed: {error!r}")
-        time.sleep(SCAN_SECONDS)
+    follow(window)
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] != "--window":
+        log("not started: Herdr starts this itself, through its session-keeper mod")
+        return 1
+    record = hashlib.sha1(state.path().lower().encode()).hexdigest()[:12]
+    # One per window: the mod asks again each time Herdr reloads it.
+    if not winproc.own_mutex(f"Local\\kanchy-window-{argv[1]}-{record}", 0):
+        return 0
+    # One per state file. After closing and reopening, wait for the last one to finish.
+    if winproc.own_mutex(f"Local\\kanchy-watch-{record}", 120):
+        run(winproc.Window(int(argv[1])))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main(sys.argv[1:]))
