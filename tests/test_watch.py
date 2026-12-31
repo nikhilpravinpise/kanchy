@@ -121,11 +121,6 @@ class WhenAStepFails(unittest.TestCase):
         self.assertEqual(watch.reopen_actions({"t1": view("agents")}, [("job", job("j9"))], {"t1": "bare"}, set(),
                                               unsafe={"j9"}), [("type", "t1", "claude agents")])
 
-    def test_only_a_job_known_to_be_idle_is_safe_to_attach_after_a_failed_stop(self):
-        data = {"sessions": {"claude:a": job("j1"), "claude:b": entry(session="b", tab=False, job="j2", pid=6)},
-                "views": {"t1": view(job_id="j3")}}
-        self.assertEqual(watch.unsafe_jobs(data, NOW, {"j1", "j2", "j3"}), {"j1", "j3"})
-
     def test_stopping_reports_the_jobs_that_did_not_stop(self):
         def run(command, timeout=60):
             return subprocess.CompletedProcess(command, int(command[2] == "j2"), "", "")
@@ -273,6 +268,11 @@ class WhileHerdrComesBack(unittest.TestCase):
         ran = Restart(self, sessions=[idle]).restore()
         self.assertIn(["claude", "stop", "j5"], ran.calls)
         self.assertEqual((ran.typed, ran.tabs), ([], []))
+
+    def test_a_job_that_would_not_stop_is_never_attached_even_if_it_looked_idle(self):
+        idle = entry(session="sid-j1", tab=False, job="j1", argv=None, busy=False)
+        ran = Restart(self, views={"t1": view()}, sessions=[idle], stop_code=1).restore()
+        self.assertEqual([what[1:] for what in ran.typed], [("t1", "claude agents")])
 
     def test_a_restore_that_runs_to_the_end_says_so(self):
         self.assertTrue(Restart(self, views={"t1": view()}).restore().finished)

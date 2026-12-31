@@ -141,12 +141,6 @@ def _view_argv(view):
     return ["claude", "attach", view["job"]] if view["show"] == "job" else ["claude", "agents"]
 
 
-def unsafe_jobs(data, heartbeat, failed):
-    """Jobs that did not stop and are not known to be idle: attaching could set them working again."""
-    idle = {e["job"] for e in _recent(data["sessions"].values(), heartbeat) if e.get("job") and not e.get("busy")}
-    return set(failed) - idle
-
-
 def reopen_actions(views, plan, terminals, shown_jobs, unsafe=frozenset(), listed=False):
     """[("type", terminal, command) | ("tab", folder, argv), ...].
 
@@ -315,7 +309,7 @@ def restore(window):
         log("the Herdr window is open")
     elif window.closed():
         return False
-    return bring_back(before, views, unsafe_jobs(before, heartbeat, failed), window)
+    return bring_back(before, views, failed, window)  # attaching could set those working again
 
 
 def scan():

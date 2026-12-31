@@ -69,7 +69,7 @@ If you set up an earlier version, delete the shortcut you made in `shell:startup
 - Closing only the window restores nothing, because the terminals and agents are still running.
 - You get back what was saved while Herdr was open. A background job or agents view started after you close it is not recorded.
 - It starts only if the layout with the block is showing.
-- After a restart, a saved background job that is no longer running is stopped first with `claude stop`, so opening it does not set it working again. If that fails for a job that was working, you get the agents view instead of the job. A job you open somewhere else before opening Herdr may carry on by itself.
+- After a restart, a saved background job that is no longer running is stopped first with `claude stop`, so opening it does not set it working again. If that fails, you get the agents view instead of the job. A job you open somewhere else before opening Herdr may carry on by itself.
 - An agent started with extra flags is reopened with the ones that matter, including those that skip permission questions.
 - One-shot runs such as `codex exec` or `claude -p` are left alone.
 - Running `install.py --replace` again moves your layout aside, so add the block again.
